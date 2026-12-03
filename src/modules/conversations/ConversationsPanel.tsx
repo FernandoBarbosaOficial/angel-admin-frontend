@@ -103,7 +103,9 @@ type FlowTimeline = {
     screenId: string | null;
     screenLabel: string | null;
     description: string;
-    source: "recorded_event";
+    source: "recorded_event" | "historical_context";
+    value?: string | null;
+    field?: string | null;
   }>;
   truncated: boolean;
   provenance: string;
@@ -115,6 +117,26 @@ type ConversationDetail = {
   flowTimeline?: FlowTimeline | null;
   logs?: unknown[];
 };
+type ActivityEntry =
+  | { kind: "message"; id: string; createdAt: string; message: ConversationMessage }
+  | { kind: "flow"; id: string; createdAt: string; event: FlowTimeline["events"][number] };
+
+function buildOperationalActivity(detail: ConversationDetail): ActivityEntry[] {
+  const messages: ActivityEntry[] = detail.messages.map((message) => ({
+    kind: "message", id: "message:" + message.id, createdAt: message.createdAt, message,
+  }));
+  const flowEvents: ActivityEntry[] = (detail.flowTimeline?.events ?? [])
+    .filter((event) => event.eventType === "operational_input" ||
+      event.source === "historical_context")
+    .map((event) => ({
+      kind: "flow", id: "flow:" + event.id, createdAt: event.createdAt, event,
+    }));
+  return [...messages, ...flowEvents].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 
 type ConversationList = {
   pagination: {
@@ -1030,12 +1052,40 @@ export default function ConversationsPanel({
                 )}
               </div>
 
+              <div className="conversationTranscript" aria-label="Histórico operacional do atendimento">
+                {buildOperationalActivity(detail).length ? (
+                  buildOperationalActivity(detail).map((item) =>
+                    item.kind === "message" ? (
+                      <article key={item.id}
+                        className={`conversationBubble ${item.message.direction === "inbound" ? "patient" : "angel"}`}>
+                        <span>{item.message.direction === "inbound" ? "Paciente · WhatsApp" : "Angel · WhatsApp"}</span>
+                        <p>{item.message.text}</p>
+                        <time>{formatDateTime(item.createdAt)}</time>
+                      </article>
+                    ) : (
+                      <article key={item.id}
+                        className={`conversationFlowActivity ${item.event.source === "historical_context" ? "historical" : "recorded"}`}>
+                        <span>{item.event.source === "historical_context" ? "Estado recuperado do Angel" : "Resposta no formulário WhatsApp"}</span>
+                        <strong>{item.event.screenLabel || "Etapa do formulário"}</strong>
+                        {item.event.value ? <p>{item.event.value}</p> : <p>Valor protegido ou não registrado</p>}
+                        {item.event.source === "historical_context" && (
+                          <small>Histórico reconstruído de dados salvos; não é mensagem literal.</small>
+                        )}
+                        <time>{formatDateTime(item.createdAt)}</time>
+                      </article>
+                    )
+                  )
+                ) : (
+                  <div className="conversationEmpty">Não há mensagens ou informações recuperáveis deste atendimento.</div>
+                )}
+              </div>
+
               {detail.flowTimeline && (
-                <section className="conversationFlowTimeline" aria-label="Jornada do formulário WhatsApp">
-                  <header className="conversationFlowTimelineHeader">
+                <details className="conversationFlowTimeline" aria-label="Jornada técnica do formulário WhatsApp">
+                  <summary className="conversationFlowTimelineHeader">
                     <strong>Jornada do Flow</strong>
                     <span>{detail.flowTimeline.events.length} eventos registrados</span>
-                  </header>
+                  </summary>
                   <p className="conversationFlowTimelineNote">{detail.flowTimeline.provenance}</p>
                   {detail.flowTimeline.truncated && (
                     <p className="conversationFlowTimelineWarning">
@@ -1056,48 +1106,8 @@ export default function ConversationsPanel({
                   {!detail.flowTimeline.events.length && (
                     <p className="conversationFlowTimelineNote">Sem eventos gravados para este episódio.</p>
                   )}
-                </section>
+                </details>
               )}
-
-              <div className="conversationTranscript">
-                {detail.messages.length ? (
-                  detail.messages.map(
-                    (message) => (
-                      <article
-                        key={message.id}
-                        className={`conversationBubble ${
-                          message.direction ===
-                          "inbound"
-                            ? "patient"
-                            : "angel"
-                        }`}
-                      >
-                        <span>
-                          {message.direction ===
-                          "inbound"
-                            ? "Paciente"
-                            : "Angel"}
-                        </span>
-
-                        <p>
-                          {message.text}
-                        </p>
-
-                        <time>
-                          {formatDateTime(
-                            message.createdAt,
-                          )}
-                        </time>
-                      </article>
-                    ),
-                  )
-                ) : (
-                  <div className="conversationEmpty">
-                    Nenhuma mensagem textual
-                    encontrada.
-                  </div>
-                )}
-              </div>
 
               {Array.isArray(
                 detail.logs,

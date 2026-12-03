@@ -462,3 +462,46 @@ html[data-theme="dark"]
 @media (max-width: 680px) {
   .conversationFlowTimelineList li { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* Linha cronológica operacional: mensagens WhatsApp reais + etapas do
+ * formulário, com proveniência explícita. Não imita mensagens do paciente. */
+.conversationFlowActivity {
+  display: grid;
+  align-self: center;
+  width: min(92%, 610px);
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--angel-border, #dfe6ef);
+  border-radius: 11px;
+  color: var(--angel-text, #25324b);
+  background: var(--angel-surface, #fff);
+}
+.conversationFlowActivity.recorded {
+  border-inline-start: 3px solid var(--angel-primary, #2f6df6);
+}
+.conversationFlowActivity.historical {
+  border-inline-start: 3px solid #8a94a5;
+  background: var(--angel-surface-soft, #f7f9fc);
+}
+.conversationFlowActivity > span {
+  font-size: .68rem;
+  color: var(--angel-muted, #687791);
+  font-weight: 750;
+}
+.conversationFlowActivity strong { font-size: .8rem; }
+.conversationFlowActivity p { margin: 0; font-size: .82rem; overflow-wrap: anywhere; }
+.conversationFlowActivity small { font-size: .68rem; color: var(--angel-muted, #687791); }
+.conversationFlowActivity time { font-size: .64rem; color: var(--angel-muted, #687791); text-align: right; }
+details.conversationFlowTimeline { margin-top: 10px; }
+details.conversationFlowTimeline > summary {
+  cursor: pointer;
+  user-select: none;
+  list-style-position: inside;
+}
+details.conversationFlowTimeline:not([open]) > summary { border-bottom: 0; }
+html[data-theme="dark"] .conversationFlowActivity {
+  color: var(--angel-text, #e8efff);
+}
+@media (max-width: 680px) {
+  .conversationFlowActivity { width: 96%; }
+}
