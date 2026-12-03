@@ -111,11 +111,24 @@ type FlowTimeline = {
   provenance: string;
 };
 
+type HumanTakeoverStatus = {
+  status: "available" | "active" | "unavailable";
+  reason: string | null;
+  canAssume: boolean;
+  canSend: boolean;
+  ownedByMe: boolean;
+  takeoverId: number | null;
+  operatorName: string | null;
+  lastInboundAt: string | null;
+  windowExpiresAt: string | null;
+  remainingSeconds: number;
+};
 type ConversationDetail = {
   conversation: ConversationSummary;
   messages: ConversationMessage[];
   flowTimeline?: FlowTimeline | null;
   logs?: unknown[];
+  humanTakeover?: HumanTakeoverStatus | null;
 };
 type ActivityEntry =
   | { kind: "message"; id: string; createdAt: string; message: ConversationMessage }
@@ -339,6 +352,17 @@ export default function ConversationsPanel({
   ] = useState<string | null>(
     null,
   );
+  const [selectedEpisodeEndAt, setSelectedEpisodeEndAt] = useState<string | null>(null);
+  const [humanText, setHumanText] = useState("");
+  const [humanBusy, setHumanBusy] = useState(false);
+  const [humanNotice, setHumanNotice] = useState("");
+  const [humanSendUncertain, setHumanSendUncertain] = useState(false);
+  const [liveNow, setLiveNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setLiveNow(Date.now()), 20000);
+    return () => window.clearInterval(interval);
+  }, []);
+
 
   const [detail, setDetail] =
     useState<ConversationDetail | null>(
@@ -489,6 +513,7 @@ export default function ConversationsPanel({
       setPage(1);
       setSelectedSessionId(null);
       setSelectedEpisodeStartAt(null);
+      setSelectedEpisodeEndAt(null);
       setDetail(null);
 
       setAppliedFilters({
@@ -517,10 +542,11 @@ export default function ConversationsPanel({
           sessionId,
         );
 
-        setSelectedEpisodeStartAt(
-          episodeStartAt,
-        );
-
+        setSelectedEpisodeStartAt(episodeStartAt);
+        setSelectedEpisodeEndAt(episodeEndAt);
+        setHumanNotice("");
+        setHumanSendUncertain(false);
+        setHumanText("");
         setDetailLoading(true);
 
         try {
@@ -577,6 +603,55 @@ export default function ConversationsPanel({
       },
       [apiRequest],
     );
+
+
+  const postHumanAction = async (
+    action: "assumir" | "mensagens" | "concluir",
+  ) => {
+    if(!selectedSessionId || !selectedEpisodeStartAt || !selectedEpisodeEndAt ||
+       !detail?.conversation.clienteId || humanBusy) return;
+    const takeover=detail.humanTakeover;
+    if(action==="mensagens" && (!takeover?.canSend || !takeover.takeoverId ||
+       !humanText.trim() || humanSendUncertain))return;
+    if(action==="concluir" && (!takeover?.ownedByMe || !takeover.takeoverId))return;
+    if(action==="assumir" && !takeover?.canAssume)return;
+
+    setHumanBusy(true);
+    setHumanNotice("");
+    try {
+      const data: Record<string, unknown> = {
+        clienteId:detail.conversation.clienteId,
+        episodeStartAt:selectedEpisodeStartAt,episodeEndAt:selectedEpisodeEndAt,
+      };
+      if(action!=="assumir")data.takeoverId=takeover?.takeoverId;
+      if(action==="mensagens"){
+        data.text=humanText.trim();
+        data.requestKey=crypto.randomUUID();
+      }
+      const payload=await apiRequest<unknown>(
+        `/api/admin/operacao/conversas/${encodeURIComponent(selectedSessionId)}/${action}`,
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)},
+      );
+      unwrap(payload);
+      if(action==="mensagens")setHumanText("");
+      await openConversation(selectedSessionId,detail.conversation.clienteId,
+        selectedEpisodeStartAt,selectedEpisodeEndAt);
+      setHumanNotice(action==="assumir"?"Conversa assumida. O Angel está pausado."
+        :action==="concluir"?"Atendimento humano finalizado."
+        :"Mensagem enviada pelo WhatsApp.");
+    } catch(error){
+      if(action==="mensagens")setHumanSendUncertain(true);
+      setHumanNotice(error instanceof Error?error.message:"Não foi possível concluir a operação.");
+    } finally {
+      setHumanBusy(false);
+    }
+  };
+
+  const human=detail?.humanTakeover;
+  const remainingHumanSeconds=human?.windowExpiresAt
+    ? Math.max(0,Math.floor((Date.parse(human.windowExpiresAt)-liveNow)/1000))
+    : 0;
+  const humanWindowOpen=remainingHumanSeconds>60;
 
   const pagination =
     list?.pagination || {
@@ -915,9 +990,8 @@ export default function ConversationsPanel({
                 setSelectedSessionId(
                   null,
                 );
-                setSelectedEpisodeStartAt(
-                  null,
-                );
+                setSelectedEpisodeStartAt(null);
+                setSelectedEpisodeEndAt(null);
                 setDetail(null);
 
                 setPage(
@@ -948,9 +1022,8 @@ export default function ConversationsPanel({
                 setSelectedSessionId(
                   null,
                 );
-                setSelectedEpisodeStartAt(
-                  null,
-                );
+                setSelectedEpisodeStartAt(null);
+                setSelectedEpisodeEndAt(null);
                 setDetail(null);
 
                 setPage(
@@ -1051,6 +1124,51 @@ export default function ConversationsPanel({
                   </span>
                 )}
               </div>
+
+              {(human?.status==="available" || human?.status==="active" ||
+                detail.conversation.status==="recepcao") && (
+                <section className="conversationHumanTakeover" aria-label="Atendimento humano">
+                  <div className="conversationHumanTakeoverHeader">
+                    <strong>Atendimento humano · Recepção</strong>
+                    <span>{humanWindowOpen && human
+                      ? "Janela de WhatsApp: "+Math.ceil(remainingHumanSeconds/60)+" min restantes"
+                      : "Fora da janela de 24 horas"}</span>
+                  </div>
+                  {human?.operatorName && (
+                    <p>Responsável: <strong>{human.operatorName}</strong></p>
+                  )}
+                  {human?.reason && <p>{human.reason}</p>}
+                  {human?.canAssume && humanWindowOpen && (
+                    <button type="button" disabled={humanBusy}
+                      onClick={() => void postHumanAction("assumir")}>
+                      Assumir atendimento
+                    </button>
+                  )}
+                  {human?.ownedByMe && (
+                    <>
+                      <textarea value={humanText} rows={3} maxLength={1500}
+                        placeholder="Escreva uma resposta ao paciente..."
+                        aria-label="Mensagem para o paciente"
+                        disabled={humanBusy || !human?.canSend || !humanWindowOpen || humanSendUncertain}
+                        onChange={event => setHumanText(event.target.value)} />
+                      <div className="conversationHumanActions">
+                        <button type="button" disabled={humanBusy || !human?.canSend ||
+                          !humanWindowOpen || !humanText.trim() || humanSendUncertain}
+                          onClick={() => void postHumanAction("mensagens")}>Enviar mensagem</button>
+                        <button type="button" disabled={humanBusy}
+                          onClick={() => void postHumanAction("concluir")}>
+                          Concluir atendimento
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {humanSendUncertain && (
+                    <p role="alert">Envio não confirmado. Confira o histórico antes de tentar novamente;
+                      este texto não será reenviado automaticamente.</p>
+                  )}
+                  {humanNotice && <p role="status">{humanNotice}</p>}
+                </section>
+              )}
 
               <div className="conversationTranscript" aria-label="Histórico operacional do atendimento">
                 {buildOperationalActivity(detail).length ? (
