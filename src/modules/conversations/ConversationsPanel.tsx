@@ -68,6 +68,7 @@ type ConversationMessage = {
   createdAt: string;
   direction: "inbound" | "outbound";
   author: "patient" | "angel";
+  senderLabel?: string;
   text: string;
   messageId: string | null;
 };
@@ -634,8 +635,10 @@ export default function ConversationsPanel({
       );
       unwrap(payload);
       if(action==="mensagens")setHumanText("");
+      // Include incoming replies and manual outbound messages after the
+      // original episode end, without changing the original episode start.
       await openConversation(selectedSessionId,detail.conversation.clienteId,
-        selectedEpisodeStartAt,selectedEpisodeEndAt);
+        selectedEpisodeStartAt,new Date().toISOString());
       setHumanNotice(action==="assumir"?"Conversa assumida. O Angel está pausado."
         :action==="concluir"?"Atendimento humano finalizado."
         :"Mensagem enviada pelo WhatsApp.");
@@ -1176,7 +1179,7 @@ export default function ConversationsPanel({
                     item.kind === "message" ? (
                       <article key={item.id}
                         className={`conversationBubble ${item.message.direction === "inbound" ? "patient" : "angel"}`}>
-                        <span>{item.message.direction === "inbound" ? "Paciente · WhatsApp" : "Angel · WhatsApp"}</span>
+                        <span>{item.message.senderLabel || (item.message.direction === "inbound" ? "Paciente · WhatsApp" : "Angel · WhatsApp")}</span>
                         <p>{item.message.text}</p>
                         <time>{formatDateTime(item.createdAt)}</time>
                       </article>
