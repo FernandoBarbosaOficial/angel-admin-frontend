@@ -606,6 +606,36 @@ export default function ConversationsPanel({
     );
 
 
+  // Keep the operator's thread live without resetting the draft.
+  // The original episode start is preserved; only the upper bound advances.
+  useEffect(() => {
+    if(detail?.humanTakeover?.status!=="active" || !selectedSessionId ||
+       !selectedEpisodeStartAt || !detail.conversation.clienteId)return;
+    let alive=true;
+    const refresh=async()=>{
+      const end=new Date().toISOString();
+      const params=new URLSearchParams({
+        clienteId:String(detail.conversation.clienteId),
+        episodeStartAt:selectedEpisodeStartAt,
+        episodeEndAt:end,
+      });
+      try{
+        const payload=await apiRequest<unknown>(
+          `/api/admin/operacao/conversas/${encodeURIComponent(selectedSessionId)}?${params.toString()}`,
+        );
+        if(alive){
+          setSelectedEpisodeEndAt(end);
+          setDetail(unwrap<ConversationDetail>(payload));
+        }
+      }catch{
+        // Keep the last visible history and draft if the refresh fails.
+      }
+    };
+    const timer=window.setInterval(()=>void refresh(),12000);
+    return ()=>{alive=false;window.clearInterval(timer);};
+  },[apiRequest,detail?.humanTakeover?.status,detail?.conversation.clienteId,
+     selectedSessionId,selectedEpisodeStartAt]);
+
   const postHumanAction = async (
     action: "assumir" | "mensagens" | "concluir",
   ) => {
