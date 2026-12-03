@@ -126,6 +126,7 @@ type FlowTimeline = {
 
 type HumanTakeoverStatus = {
   status: "available" | "active" | "unavailable";
+  flowOutcome?: "recepcao" | "expirado" | null;
   reason: string | null;
   canAssume: boolean;
   canSend: boolean;
@@ -1198,10 +1199,15 @@ export default function ConversationsPanel({
               </div>
 
               {(human?.status==="available" || human?.status==="active" ||
-                detail.conversation.status==="recepcao") && (
+                detail.conversation.status==="recepcao" ||
+                detail.conversation.status==="expirado") && (
                 <section className="conversationHumanTakeover" aria-label="Atendimento humano">
                   <div className="conversationHumanTakeoverHeader">
-                    <strong>Atendimento humano · Recepção</strong>
+                    <strong>
+                      {human?.flowOutcome === "expirado"
+                        ? "Recuperação · Sessão expirada"
+                        : "Atendimento humano · Recepção"}
+                    </strong>
                     <span>{humanWindowOpen && human
                       ? "Janela de WhatsApp: "+Math.ceil(remainingHumanSeconds/60)+" min restantes"
                       : "Fora da janela de 24 horas"}</span>
