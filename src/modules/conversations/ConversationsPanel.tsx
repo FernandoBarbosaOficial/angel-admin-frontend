@@ -1299,7 +1299,7 @@ export default function ConversationsPanel({
 
               {recoverySnapshot &&
                 (Object.keys(recoverySnapshot.fields).some(key =>
-                   ["operadora","plano","produto","especialidade","periodo","medico"].includes(key)) ||
+                   ["operadora","plano","produto","especialidade","periodo","medico","horario"].includes(key)) ||
                  recoverySnapshot.issues.length > 0) && (
                 <section className="conversationRecoverySnapshot" aria-label="Resumo para recuperação">
                   <strong>Contexto disponível para a recepção</strong>
@@ -1310,7 +1310,8 @@ export default function ConversationsPanel({
                       ["produto","Produto registrado"],
                       ["especialidade","Especialidade"],
                       ["periodo","Período"],
-                      ["medico","Profissional"],
+                      ["medico","Profissional selecionado"],
+                      ["horario","Último horário selecionado"],
                     ] as const).filter(([key]) => Boolean(recoverySnapshot.fields[key]))
                       .map(([key,label]) => (
                         <div key={key}>
@@ -1325,7 +1326,7 @@ export default function ConversationsPanel({
                       {" · "}{issue.description} {issue.value}
                     </p>
                   ))}
-                  <small>Dados registrados no Angel, não transcrição literal nem confirmação de cobertura.</small>
+                  <small>Dados registrados no Angel. Não confirmam cobertura nem agendamento.</small>
                 </section>
               )}
 
