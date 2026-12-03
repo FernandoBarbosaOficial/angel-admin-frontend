@@ -567,3 +567,16 @@ html[data-theme="dark"] .conversationFlowActivity {
 @media (max-width: 680px) {
   .conversationHumanActions { flex-direction: column; }
 }
+
+/* Discrete evidence-backed stage label; does not replace status or sort order. */
+.conversationReachedStage {
+  display: inline-block;
+  max-width: 190px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--angel-border, #dbe3ec);
+  color: var(--angel-muted, #65758d);
+  font-size: .68rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
