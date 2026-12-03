@@ -26,6 +26,16 @@ type ConversationStatus =
   | "encerrado"
   | "em_andamento";
 
+type ReachedStage = "todas" | "horarios" | "medicos" | "especialidades" | "restante";
+
+const REACHED_STAGE_LABELS: Record<ReachedStage, string> = {
+  todas: "Todas as etapas",
+  horarios: "Exibiu horários",
+  medicos: "Exibiu médicos",
+  especialidades: "Exibiu especialidades",
+  restante: "Restante",
+};
+
 type PeriodMode =
   | "1"
   | "7"
@@ -38,6 +48,7 @@ type Filters = {
   startDate: string;
   endDate: string;
   status: ConversationStatus;
+  reachedStage: ReachedStage;
 };
 
 type ConversationItem = {
@@ -55,6 +66,7 @@ type ConversationItem = {
   expired?: boolean;
   booked: boolean;
   status: ConversationStatus;
+  reachedStage?: ReachedStage;
   lastStatus: string | null;
   lastStage: string | null;
   lastIntent: string | null;
@@ -114,6 +126,7 @@ type FlowTimeline = {
 
 type HumanTakeoverStatus = {
   status: "available" | "active" | "unavailable";
+  flowOutcome?: "recepcao" | "expirado" | null;
   reason: string | null;
   canAssume: boolean;
   canSend: boolean;
@@ -153,6 +166,7 @@ function buildOperationalActivity(detail: ConversationDetail): ActivityEntry[] {
 
 
 type ConversationList = {
+  stageCounts?: Record<ReachedStage, number>;
   pagination: {
     page: number;
     pageSize: number;
@@ -312,6 +326,7 @@ export default function ConversationsPanel({
         startDate: today,
         endDate: today,
         status: "todos",
+        reachedStage: "todas",
       }),
       [today],
     );
@@ -451,6 +466,9 @@ export default function ConversationsPanel({
           "status",
           appliedFilters.status,
         );
+      }
+      if (appliedFilters.reachedStage !== "todas") {
+        params.set("reachedStage",appliedFilters.reachedStage);
       }
 
       params.set(
@@ -899,6 +917,23 @@ export default function ConversationsPanel({
           </select>
         </label>
 
+        <label>
+          Etapa alcançada
+          <select
+            aria-label="Etapa alcançada"
+            value={filters.reachedStage}
+            onChange={(event) => setFilters(current => ({
+              ...current,reachedStage:event.target.value as ReachedStage,
+            }))}
+          >
+            {(Object.keys(REACHED_STAGE_LABELS) as ReachedStage[]).map((key) => (
+              <option key={key} value={key}>
+                {REACHED_STAGE_LABELS[key]} ({list?.stageCounts?.[key] ?? "–"})
+              </option>
+            ))}
+          </select>
+        </label>
+
         <button
           type="button"
           onClick={applyFilters}
@@ -997,6 +1032,11 @@ export default function ConversationsPanel({
                           {
                             item.clienteNome
                           }
+                        </span>
+                      )}
+                      {item.reachedStage && item.reachedStage !== "restante" && (
+                        <span className="conversationReachedStage">
+                          {REACHED_STAGE_LABELS[item.reachedStage]}
                         </span>
                       )}
                     </div>
@@ -1159,10 +1199,15 @@ export default function ConversationsPanel({
               </div>
 
               {(human?.status==="available" || human?.status==="active" ||
-                detail.conversation.status==="recepcao") && (
+                detail.conversation.status==="recepcao" ||
+                detail.conversation.status==="expirado") && (
                 <section className="conversationHumanTakeover" aria-label="Atendimento humano">
                   <div className="conversationHumanTakeoverHeader">
-                    <strong>Atendimento humano · Recepção</strong>
+                    <strong>
+                      {human?.flowOutcome === "expirado"
+                        ? "Recuperação · Sessão expirada"
+                        : "Atendimento humano · Recepção"}
+                    </strong>
                     <span>{humanWindowOpen && human
                       ? "Janela de WhatsApp: "+Math.ceil(remainingHumanSeconds/60)+" min restantes"
                       : "Fora da janela de 24 horas"}</span>
