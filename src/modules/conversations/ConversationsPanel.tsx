@@ -111,6 +111,7 @@ type ConversationSummary = {
 type FlowTimeline = {
   events: Array<{
     id: string;
+    flowSessionId?: string;
     createdAt: string;
     eventType: string;
     screenId: string | null;
@@ -176,6 +177,7 @@ function buildOperationalActivity(detail: ConversationDetail): ActivityEntry[] {
         item.event.valueStatus && item.event.valueStatus !== "recorded" &&
         item.event.valueStatus === prev.event.valueStatus &&
         item.event.field === prev.event.field &&
+        item.event.flowSessionId === prev.event.flowSessionId &&
         Date.parse(item.createdAt) - Date.parse(prev.createdAt) <= 600_000) {
       grouped[grouped.length - 1] = {
         ...prev,
@@ -190,11 +192,20 @@ function buildOperationalActivity(detail: ConversationDetail): ActivityEntry[] {
 function buildRecoverySnapshot(detail: ConversationDetail) {
   const fields: Record<string, string> = {};
   const issues: FlowTimeline["events"] = [];
-  for (const event of detail.flowTimeline?.events ?? []) {
+  const all = detail.flowTimeline?.events ?? [];
+  // Multiple Flow sessions can appear in the same WhatsApp episode. Avoid
+  // showing an earlier session's choices as the current patient's choices.
+  const latestLaunch = [...all]
+    .filter(event => event.eventType === "flow_launch" && event.flowSessionId)
+    .sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const latestSessionId = latestLaunch?.flowSessionId ??
+    [...all].reverse().find(event => event.flowSessionId)?.flowSessionId;
+  for (const event of all) {
+    if (latestSessionId && event.flowSessionId !== latestSessionId) continue;
     if (event.source === "operational_summary") {
       issues.push(event);
     } else if (event.value && event.field) {
-      // Snapshot is "last recorded", never a clinical eligibility assertion.
+      // Last value recorded, not a confirmed eligibility/coverage decision.
       fields[event.field] = event.value;
     }
   }
