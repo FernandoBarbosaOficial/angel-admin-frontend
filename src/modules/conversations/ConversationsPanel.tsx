@@ -111,14 +111,17 @@ type ConversationSummary = {
 type FlowTimeline = {
   events: Array<{
     id: string;
+    flowSessionId?: string;
     createdAt: string;
     eventType: string;
     screenId: string | null;
     screenLabel: string | null;
     description: string;
-    source: "recorded_event" | "historical_context";
+    source: "recorded_event" | "historical_context" | "operational_summary";
     value?: string | null;
     field?: string | null;
+    valueStatus?: "recorded" | "protected" | "unavailable" | null;
+    occurrences?: number;
   }>;
   truncated: boolean;
   provenance: string;
@@ -146,7 +149,7 @@ type ConversationDetail = {
 };
 type ActivityEntry =
   | { kind: "message"; id: string; createdAt: string; message: ConversationMessage }
-  | { kind: "flow"; id: string; createdAt: string; event: FlowTimeline["events"][number] };
+  | { kind: "flow"; id: string; createdAt: string; event: FlowTimeline["events"][number]; repeatCount?: number };
 
 function buildOperationalActivity(detail: ConversationDetail): ActivityEntry[] {
   const messages: ActivityEntry[] = detail.messages.map((message) => ({
@@ -154,14 +157,59 @@ function buildOperationalActivity(detail: ConversationDetail): ActivityEntry[] {
   }));
   const flowEvents: ActivityEntry[] = (detail.flowTimeline?.events ?? [])
     .filter((event) => event.eventType === "operational_input" ||
-      event.source === "historical_context")
+      event.source === "historical_context" ||
+      event.source === "operational_summary")
     .map((event) => ({
       kind: "flow", id: "flow:" + event.id, createdAt: event.createdAt, event,
     }));
-  return [...messages, ...flowEvents].sort(
+  const sorted = [...messages, ...flowEvents].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
       a.id.localeCompare(b.id),
   );
+  const grouped: ActivityEntry[] = [];
+  // Consecutive unrecorded retries should not become four identical cards.
+  // Preserve their number and last time without inventing the missing text.
+  for (const item of sorted) {
+    const prev = grouped[grouped.length - 1];
+    if (item.kind === "flow" && prev?.kind === "flow" &&
+        item.event.eventType === "operational_input" &&
+        prev.event.eventType === "operational_input" &&
+        item.event.valueStatus && item.event.valueStatus !== "recorded" &&
+        item.event.valueStatus === prev.event.valueStatus &&
+        item.event.field === prev.event.field &&
+        item.event.flowSessionId === prev.event.flowSessionId &&
+        Date.parse(item.createdAt) - Date.parse(prev.createdAt) <= 600_000) {
+      grouped[grouped.length - 1] = {
+        ...prev,
+        createdAt: item.createdAt,
+        repeatCount: (prev.repeatCount ?? 1) + 1,
+      };
+    } else grouped.push(item);
+  }
+  return grouped;
+}
+
+function buildRecoverySnapshot(detail: ConversationDetail) {
+  const fields: Record<string, string> = {};
+  const issues: FlowTimeline["events"] = [];
+  const all = detail.flowTimeline?.events ?? [];
+  // Multiple Flow sessions can appear in the same WhatsApp episode. Avoid
+  // showing an earlier session's choices as the current patient's choices.
+  const latestLaunch = [...all]
+    .filter(event => event.eventType === "flow_launch" && event.flowSessionId)
+    .sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const latestSessionId = latestLaunch?.flowSessionId ??
+    [...all].reverse().find(event => event.flowSessionId)?.flowSessionId;
+  for (const event of all) {
+    if (latestSessionId && event.flowSessionId !== latestSessionId) continue;
+    if (event.source === "operational_summary") {
+      issues.push(event);
+    } else if (event.value && event.field) {
+      // Last value recorded, not a confirmed eligibility/coverage decision.
+      fields[event.field] = event.value;
+    }
+  }
+  return { fields, issues: issues.slice(-3) };
 }
 
 
@@ -698,6 +746,7 @@ export default function ConversationsPanel({
     }
   };
 
+  const recoverySnapshot=detail ? buildRecoverySnapshot(detail) : null;
   const human=detail?.humanTakeover;
   const remainingHumanSeconds=human?.windowExpiresAt
     ? Math.max(0,Math.floor((Date.parse(human.windowExpiresAt)-liveNow)/1000))
@@ -1248,6 +1297,39 @@ export default function ConversationsPanel({
                 </section>
               )}
 
+              {recoverySnapshot &&
+                (Object.keys(recoverySnapshot.fields).some(key =>
+                   ["operadora","plano","produto","especialidade","periodo","medico","horario"].includes(key)) ||
+                 recoverySnapshot.issues.length > 0) && (
+                <section className="conversationRecoverySnapshot" aria-label="Resumo para recuperação">
+                  <strong>Contexto disponível para a recepção</strong>
+                  <div className="conversationRecoveryGrid">
+                    {([
+                      ["operadora","Convênio informado"],
+                      ["plano","Último plano registrado"],
+                      ["produto","Produto registrado"],
+                      ["especialidade","Especialidade"],
+                      ["periodo","Período"],
+                      ["medico","Profissional selecionado"],
+                      ["horario","Último horário selecionado"],
+                    ] as const).filter(([key]) => Boolean(recoverySnapshot.fields[key]))
+                      .map(([key,label]) => (
+                        <div key={key}>
+                          <span>{label}</span>
+                          <b>{recoverySnapshot.fields[key]}</b>
+                        </div>
+                      ))}
+                  </div>
+                  {recoverySnapshot.issues.map(issue => (
+                    <p key={issue.id} className="conversationRecoveryIssue">
+                      <strong>{issue.screenLabel}</strong>
+                      {" · "}{issue.description} {issue.value}
+                    </p>
+                  ))}
+                  <small>Dados registrados no Angel. Não confirmam cobertura nem agendamento.</small>
+                </section>
+              )}
+
               <div className="conversationTranscript" aria-label="Histórico operacional do atendimento">
                 {buildOperationalActivity(detail).length ? (
                   buildOperationalActivity(detail).map((item) =>
@@ -1260,10 +1342,22 @@ export default function ConversationsPanel({
                       </article>
                     ) : (
                       <article key={item.id}
-                        className={`conversationFlowActivity ${item.event.source === "historical_context" ? "historical" : "recorded"}`}>
-                        <span>{item.event.source === "historical_context" ? "Estado recuperado do Angel" : "Resposta no formulário WhatsApp"}</span>
+                        className={`conversationFlowActivity ${item.event.source === "historical_context"
+                          ? "historical" : item.event.source === "operational_summary" ? "obstacle" : "recorded"}`}>
+                        <span>{item.event.source === "historical_context" ? "Estado recuperado do Angel"
+                          : item.event.source === "operational_summary" ? "Motivo identificado pelo Angel"
+                          : "Resposta no formulário WhatsApp"}</span>
                         <strong>{item.event.screenLabel || "Etapa do formulário"}</strong>
-                        {item.event.value ? <p>{item.event.value}</p> : <p>Valor protegido ou não registrado</p>}
+                        {item.repeatCount && item.repeatCount > 1 && (
+                          <small>{item.repeatCount} interações registradas nesta etapa</small>
+                        )}
+                        {item.event.value ? <p>{item.event.value}</p>
+                          : item.event.valueStatus === "protected"
+                            ? <p>Dado pessoal informado; conteúdo oculto por privacidade.</p>
+                            : <p>Resposta recebida, mas o conteúdo não ficou disponível no histórico.</p>}
+                        {item.event.source === "operational_summary" && (
+                          <small>{item.event.description}</small>
+                        )}
                         {item.event.source === "historical_context" && (
                           <small>Histórico reconstruído de dados salvos; não é mensagem literal.</small>
                         )}
