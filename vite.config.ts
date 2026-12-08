@@ -9,7 +9,8 @@ export default defineConfig({
     allowedHosts: [
       "frontend-production-533e.up.railway.app",
       "frontend-staging-dfc0.up.railway.app",
-      "frontend-production-polibon.up.railway.app"
+      "frontend-production-polibon.up.railway.app",
+      "angel.infohouseosasco.com.br"
     ]
   }
 });
